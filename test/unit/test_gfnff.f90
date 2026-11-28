@@ -15,7 +15,8 @@
 ! along with xtb.  If not, see <https://www.gnu.org/licenses/>.
 
 module test_gfnff
-   use testdrive, only : new_unittest, unittest_type, error_type, check_ => check, test_failed
+   use testdrive, only : new_unittest, unittest_type, error_type, check_ => check, test_failed, &
+      & skip_test
    implicit none
    private
 
@@ -41,6 +42,7 @@ subroutine collect_gfnff(testsuite)
       new_unittest("pdb", test_gfnff_pdb), &
       new_unittest("sdf", test_gfnff_sdf), &
       new_unittest("pbc", test_gfnff_pbc), &
+      new_unittest("pbc-large", test_gfnff_pbc_large), &
       new_unittest("fragmentation", test_gfnff_fragmentation), &
       new_unittest("Ln_An", test_gfnff_LnAn_H) &
       ]
@@ -1036,6 +1038,77 @@ subroutine test_gfnff_pbc(error)
     call check_(error, energy2, energy, thr=thr2)
 
 end subroutine test_gfnff_pbc
+
+!> Periodic topology for more than 8918 atoms: the neighbor-list distance loop
+!> runs over 27 cells x n x n pairs, which exceeds huge(1) above 8918 atoms.
+!> A box of 15 x 15 x 14 water molecules (9450 atoms) must still give two O-H
+!> bonds and one fragment per molecule. The test needs about 20 GB of memory
+!> (the distance array alone is 27 n^2 reals) and runs only if the environment
+!> variable XTB_TEST_LARGE is set, otherwise it is skipped.
+subroutine test_gfnff_pbc_large(error)
+   use xtb_mctc_accuracy, only : wp
+   use xtb_mctc_convert, only : aatoau
+   use xtb_type_environment, only : TEnvironment, init
+   use xtb_type_molecule, only : TMolecule, init
+   use xtb_gfnff_calculator, only : TGFFCalculator, newGFFCalculator
+
+   type(error_type), allocatable, intent(out) :: error
+
+   integer, parameter :: nx = 15, ny = 15, nz = 14, nmol = nx*ny*nz
+   real(wp), parameter :: spacing = 3.1_wp
+   real(wp), parameter :: water(3, 3) = reshape([ &
+      & 0.0000_wp, 0.0000_wp, 0.0000_wp, &
+      & 0.7570_wp, 0.5859_wp, 0.0000_wp, &
+      &-0.7570_wp, 0.5859_wp, 0.0000_wp], shape(water))
+   logical, parameter :: pbc(3) = [.true., .true., .true.]
+
+   type(TEnvironment) :: env
+   type(TMolecule) :: mol
+   type(TGFFCalculator) :: calc
+   integer, allocatable :: at(:)
+   real(wp), allocatable :: xyz(:, :)
+   real(wp) :: lattice(3, 3)
+   integer :: ix, iy, iz, im, length
+   logical :: exitRun
+
+   call get_environment_variable("XTB_TEST_LARGE", length=length)
+   if (length == 0) then
+      call skip_test(error, "set XTB_TEST_LARGE to run (needs about 20 GB of memory)")
+      return
+   end if
+
+   allocate(at(3*nmol), xyz(3, 3*nmol))
+   im = 0
+   do iz = 0, nz - 1
+      do iy = 0, ny - 1
+         do ix = 0, nx - 1
+            at(3*im+1:3*im+3) = [8, 1, 1]
+            xyz(:, 3*im+1:3*im+3) = water + spread(spacing*[real(ix, wp), &
+               & real(iy, wp), real(iz, wp)], 2, 3)
+            im = im + 1
+         end do
+      end do
+   end do
+   xyz = xyz * aatoau
+   lattice = 0.0_wp
+   lattice(1, 1) = nx*spacing*aatoau
+   lattice(2, 2) = ny*spacing*aatoau
+   lattice(3, 3) = nz*spacing*aatoau
+
+   call init(env)
+   call init(mol, at, xyz, 0.0_wp, 0, lattice, pbc)
+   call delete_file('charges')
+   call newGFFCalculator(env, mol, calc, '.param_gfnff.xtb', .false., 4, &
+      & printlevel=0, write_topology=.false.)
+   call env%check(exitRun)
+   call check_(error, .not.exitRun)
+   if (allocated(error)) return
+
+   call check_(error, calc%topo%nbond, 2*nmol)
+   if (allocated(error)) return
+   call check_(error, calc%topo%nfrag, nmol)
+
+end subroutine test_gfnff_pbc_large
 
 subroutine test_gfnff_fragmentation(error)
    use xtb_mctc_accuracy, only : wp

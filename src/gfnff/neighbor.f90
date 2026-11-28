@@ -119,7 +119,10 @@ contains
       integer :: i,j,iTr
       
       allocate(dist(mol%n,mol%n,self%numctr), source=0.0_wp)
-      !$omp parallel do collapse(3) default(none) shared(dist,mol,self) &
+      ! collapse only the two outer loops: the iteration count of a collapsed
+      ! loop may be a default (32-bit) integer, and numctr*n*n exceeds
+      ! huge(1) for n > 8918 with 27 cells, which left dist zero (no bonds)
+      !$omp parallel do collapse(2) default(none) shared(dist,mol,self) &
       !$omp private(iTr,i,j)
       do iTr=1, self%numctr
        do i=1, mol%n
