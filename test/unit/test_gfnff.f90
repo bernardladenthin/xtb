@@ -1104,7 +1104,7 @@ subroutine test_gfnff_pbc_large(error)
    call check_(error, .not.exitRun)
    if (allocated(error)) return
 
-   call check_(error, calc%topo%nbond, 2*nmol)
+   call check_(error, calc%neigh%nbond, 2*nmol)
    if (allocated(error)) return
    call check_(error, calc%topo%nfrag, nmol)
 
